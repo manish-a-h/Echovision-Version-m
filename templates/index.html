@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Assistive Detection</title>
+    <style>
+      body { font-family: Arial, sans-serif; margin: 20px; }
+      .controls { margin-bottom: 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+      button { padding: 8px 12px; }
+      #status { display: inline-block; margin-left: 8px; font-weight: bold; }
+      .layout { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+      .panel { border: 1px solid #ddd; border-radius: 8px; padding: 12px; }
+      .panel h3 { margin-top: 0; }
+      #detList { list-style: none; padding: 0; margin: 0; max-height: 65vh; overflow: auto; }
+      #detList li { padding: 6px 8px; border-bottom: 1px solid #eee; }
+      #video { width: 100%; height: auto; border-radius: 6px; border: 1px solid #ddd; }
+      @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
+    </style>
+  </head>
+  <body>
+    <h2>AI-Powered Assistive Detection</h2>
+    <div class="controls">
+      <button id="startBtn">Start Detection</button>
+      <button id="stopBtn">Stop Detection</button>
+      <button id="speechOnBtn">Speech On</button>
+      <button id="speechOffBtn">Speech Off</button>
+      <span id="status">Detection: {{ 'ON' if detection_enabled else 'OFF' }} | Speech: {{ 'ON' if speech_enabled else 'OFF' }}</span>
+    </div>
+    <div class="layout">
+      <div class="panel">
+        <h3>Detected Objects</h3>
+        <ul id="detList"></ul>
+      </div>
+      <div class="panel">
+        <h3>Live Camera</h3>
+        <img id="video" src="/video_feed" alt="Video feed" />
+      </div>
+    </div>
+    <script>
+      const statusEl = document.getElementById('status');
+      const detList = document.getElementById('detList');
+      document.getElementById('startBtn').addEventListener('click', async () => {
+        await fetch('/start', { method: 'POST' });
+        await refreshStatus();
+      });
+      document.getElementById('stopBtn').addEventListener('click', async () => {
+        await fetch('/stop', { method: 'POST' });
+        await refreshStatus();
+      });
+      document.getElementById('speechOnBtn').addEventListener('click', async () => {
+        await fetch('/speech_on', { method: 'POST' });
+        await refreshStatus();
+      });
+      document.getElementById('speechOffBtn').addEventListener('click', async () => {
+        await fetch('/speech_off', { method: 'POST' });
+        await refreshStatus();
+      });
+
+      async function refreshStatus() {
+        try {
+          const r = await fetch('/detections');
+          const j = await r.json();
+          statusEl.textContent = `Detection: ${j.detection_enabled ? 'ON' : 'OFF'} | Speech: ${j.speech_enabled ? 'ON' : 'OFF'}`;
+        } catch (e) {
+          // ignore
+        }
+      }
+
+      async function refreshDetections() {
+        try {
+          const r = await fetch('/detections');
+          const j = await r.json();
+          detList.innerHTML = '';
+          for (const item of j.items) {
+            const li = document.createElement('li');
+            const conf = (item.confidence == null) ? '' : ` - ${(item.confidence*100).toFixed(1)}%`;
+            li.textContent = `${item.label}${conf}`;
+            detList.appendChild(li);
+          }
+          statusEl.textContent = `Detection: ${j.detection_enabled ? 'ON' : 'OFF'} | Speech: ${j.speech_enabled ? 'ON' : 'OFF'}`;
+        } catch (e) {
+          // ignore transient errors
+        }
+      }
+
+      setInterval(refreshDetections, 700);
+      refreshDetections();
+    </script>
+  </body>
+  </html>
+
+

@@ -1,0 +1,38 @@
+# Build / binary folders
+build/
+dist/
+*.exe
+*.pkg
+*.zip
+*.tar
+*.tar.gz
+
+# Python cache & virtual env
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+env/
+ENV/
+.env
+.env.*
+
+# YOLO & AI files
+runs/
+weights/
+*.pt
+*.onnx
+*.h5
+*.pb
+*.npz
+*.npy
+*.csv
+*.log
+
+# OS / IDE files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
