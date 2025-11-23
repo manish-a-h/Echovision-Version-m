@@ -3,67 +3,109 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Assistive Detection</title>
-    <style>
-      body { font-family: Arial, sans-serif; margin: 20px; }
-      .controls { margin-bottom: 12px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-      button { padding: 8px 12px; }
-      #status { display: inline-block; margin-left: 8px; font-weight: bold; }
-      .layout { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
-      .panel { border: 1px solid #ddd; border-radius: 8px; padding: 12px; }
-      .panel h3 { margin-top: 0; }
-      #detList { list-style: none; padding: 0; margin: 0; max-height: 65vh; overflow: auto; }
-      #detList li { padding: 6px 8px; border-bottom: 1px solid #eee; }
-      #video { width: 100%; height: auto; border-radius: 6px; border: 1px solid #ddd; }
-      @media (max-width: 900px) { .layout { grid-template-columns: 1fr; } }
-    </style>
+    <title>Echovision AI</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
   </head>
   <body>
-    <h2>AI-Powered Assistive Detection</h2>
-    <div class="controls">
-      <button id="startBtn">Start Detection</button>
-      <button id="stopBtn">Stop Detection</button>
-      <button id="speechOnBtn">Speech On</button>
-      <button id="speechOffBtn">Speech Off</button>
-      <span id="status">Detection: {{ 'ON' if detection_enabled else 'OFF' }} | Speech: {{ 'ON' if speech_enabled else 'OFF' }}</span>
+    <div class="app-container">
+      <header class="app-header">
+        <div class="logo">
+          <span class="logo-icon">👁️</span>
+          <h1>Echovision AI</h1>
+        </div>
+        <div class="status-bar">
+          <div class="status-item">
+            <span class="status-label">Detection</span>
+            <span id="status-detection" class="status-badge {{ 'active' if detection_enabled else 'inactive' }}">{{ 'ON' if detection_enabled else 'OFF' }}</span>
+          </div>
+          <div class="status-item">
+            <span class="status-label">Speech</span>
+            <span id="status-speech" class="status-badge {{ 'active' if speech_enabled else 'inactive' }}">{{ 'ON' if speech_enabled else 'OFF' }}</span>
+          </div>
+        </div>
+      </header>
+
+      <main class="main-content">
+        <section class="video-section panel">
+          <div class="panel-header">
+            <h3>Live Feed</h3>
+            <div class="live-indicator">LIVE</div>
+          </div>
+          <div class="video-wrapper">
+            <img id="video" src="/video_feed" alt="Video feed" />
+          </div>
+        </section>
+
+        <section class="info-section">
+          <div class="controls-panel panel">
+            <h3>Controls</h3>
+            <div class="controls-grid">
+              <button id="startBtn" class="btn btn-primary">
+                <span class="icon">▶</span> Start Detection
+              </button>
+              <button id="stopBtn" class="btn btn-danger">
+                <span class="icon">⏹</span> Stop Detection
+              </button>
+              <button id="speechOnBtn" class="btn btn-secondary">
+                <span class="icon">🔊</span> Speech On
+              </button>
+              <button id="speechOffBtn" class="btn btn-secondary">
+                <span class="icon">🔇</span> Speech Off
+              </button>
+            </div>
+          </div>
+
+          <div class="detections-panel panel">
+            <div class="panel-header">
+              <h3>Real-time Insights</h3>
+              <span class="badge-count" id="detCount">0</span>
+            </div>
+            <ul id="detList" class="detection-list">
+              <!-- Items injected by JS -->
+            </ul>
+          </div>
+        </section>
+      </main>
     </div>
-    <div class="layout">
-      <div class="panel">
-        <h3>Detected Objects</h3>
-        <ul id="detList"></ul>
-      </div>
-      <div class="panel">
-        <h3>Live Camera</h3>
-        <img id="video" src="/video_feed" alt="Video feed" />
-      </div>
-    </div>
+
     <script>
-      const statusEl = document.getElementById('status');
+      const statusDetEl = document.getElementById('status-detection');
+      const statusSpeechEl = document.getElementById('status-speech');
       const detList = document.getElementById('detList');
-      document.getElementById('startBtn').addEventListener('click', async () => {
-        await fetch('/start', { method: 'POST' });
-        await refreshStatus();
-      });
-      document.getElementById('stopBtn').addEventListener('click', async () => {
-        await fetch('/stop', { method: 'POST' });
-        await refreshStatus();
-      });
-      document.getElementById('speechOnBtn').addEventListener('click', async () => {
-        await fetch('/speech_on', { method: 'POST' });
-        await refreshStatus();
-      });
-      document.getElementById('speechOffBtn').addEventListener('click', async () => {
-        await fetch('/speech_off', { method: 'POST' });
-        await refreshStatus();
-      });
+      const detCount = document.getElementById('detCount');
+
+      async function postAction(url) {
+        try {
+          await fetch(url, { method: 'POST' });
+          await refreshStatus();
+        } catch(e) { console.error(e); }
+      }
+
+      document.getElementById('startBtn').addEventListener('click', () => postAction('/start'));
+      document.getElementById('stopBtn').addEventListener('click', () => postAction('/stop'));
+      document.getElementById('speechOnBtn').addEventListener('click', () => postAction('/speech_on'));
+      document.getElementById('speechOffBtn').addEventListener('click', () => postAction('/speech_off'));
 
       async function refreshStatus() {
         try {
           const r = await fetch('/detections');
           const j = await r.json();
-          statusEl.textContent = `Detection: ${j.detection_enabled ? 'ON' : 'OFF'} | Speech: ${j.speech_enabled ? 'ON' : 'OFF'}`;
-        } catch (e) {
-          // ignore
+          updateBadge(statusDetEl, j.detection_enabled);
+          updateBadge(statusSpeechEl, j.speech_enabled);
+        } catch (e) { }
+      }
+
+      function updateBadge(el, isActive) {
+        el.textContent = isActive ? 'ON' : 'OFF';
+        if (isActive) {
+          el.classList.add('active');
+          el.classList.remove('inactive');
+        } else {
+          el.classList.add('inactive');
+          el.classList.remove('active');
         }
       }
 
@@ -71,23 +113,45 @@
         try {
           const r = await fetch('/detections');
           const j = await r.json();
+          
+          // Update status as well
+          updateBadge(statusDetEl, j.detection_enabled);
+          updateBadge(statusSpeechEl, j.speech_enabled);
+
           detList.innerHTML = '';
+          detCount.textContent = j.items.length;
+
+          if (j.items.length === 0) {
+            detList.innerHTML = '<li class="empty-state">No objects detected</li>';
+            return;
+          }
+
           for (const item of j.items) {
             const li = document.createElement('li');
-            const conf = (item.confidence == null) ? '' : ` - ${(item.confidence*100).toFixed(1)}%`;
-            li.textContent = `${item.label}${conf}`;
+            li.className = 'detection-item';
+            
+            const conf = (item.confidence == null) ? '' : `${(item.confidence*100).toFixed(0)}%`;
+            
+            let tagsHtml = '';
+            if (item.distance) tagsHtml += `<span class="tag tag-distance">${item.distance}</span>`;
+            if (item.motion) tagsHtml += `<span class="tag tag-motion">${item.motion}</span>`;
+            
+            li.innerHTML = `
+              <div class="det-main">
+                <span class="det-label">${item.label}</span>
+                <span class="det-conf">${conf}</span>
+              </div>
+              <div class="det-tags">
+                ${tagsHtml}
+              </div>
+            `;
             detList.appendChild(li);
           }
-          statusEl.textContent = `Detection: ${j.detection_enabled ? 'ON' : 'OFF'} | Speech: ${j.speech_enabled ? 'ON' : 'OFF'}`;
-        } catch (e) {
-          // ignore transient errors
-        }
+        } catch (e) { }
       }
 
       setInterval(refreshDetections, 700);
       refreshDetections();
     </script>
   </body>
-  </html>
-
-
+</html>

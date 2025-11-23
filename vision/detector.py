@@ -97,10 +97,14 @@ def _get_model():
                 raise
     return _model
 
-def detect_objects_frame(frame, return_positions=False, min_conf: float = 0.35):
+def detect_objects_frame(frame, return_positions=False, min_conf: float = 0.35, track: bool = False):
     model = _get_model()
     # Use smaller inference size and quiet logs for faster CPU performance
-    results = model.predict(frame, imgsz=480, conf=max(0.0, min_conf), iou=0.45, verbose=False)
+    if track:
+        results = model.track(frame, imgsz=480, conf=max(0.0, min_conf), iou=0.45, verbose=False, persist=True)
+    else:
+        results = model.predict(frame, imgsz=480, conf=max(0.0, min_conf), iou=0.45, verbose=False)
+    
     detected = []
     boxes = []
     for result in results:
@@ -115,11 +119,14 @@ def detect_objects_frame(frame, return_positions=False, min_conf: float = 0.35):
             if conf is not None and conf < min_conf:
                 continue
             
+            obj_id = int(box.id[0]) if box.id is not None else None
+
             if return_positions:
                 # Append label and box center x-coordinate (optional)
                 x_center = int(box.xywh[0][0])
                 # Include confidence as third element for richer downstream usage
-                detected.append((label, x_center, conf))
+                # Return tuple: (label, x_center, conf, id)
+                detected.append((label, x_center, conf, obj_id))
                 boxes.append((xmin, ymin, xmax, ymax))
             else:
                 detected.append(label)
