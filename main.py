@@ -5,14 +5,7 @@ from vision.detector import detect_objects_frame
 from vision.ocr import extract_text_frame
 from speech.tts import speak
 
-def position_label(x_center, frame_width):
-    """Return position label based on object's x center."""
-    if x_center < frame_width / 3:
-        return "on the left"
-    elif x_center > (2 * frame_width / 3):
-        return "on the right"
-    else:
-        return "in the center"
+from vision.utils import position_label, estimate_distance, ObjectTracker
 
 def main():
     cap = cv2.VideoCapture(CAMERA_SOURCE)
@@ -22,30 +15,51 @@ def main():
     last_state = ""
     cooldown_time = 2  # seconds between spoken updates
     last_spoken_time = 0
+    
+    tracker = ObjectTracker()
 
     while True:
         ret, frame = cap.read()
         if not ret:
             break
 
-        # Detect objects with positions
-        objects_with_pos, boxes = detect_objects_frame(frame, return_positions=True)
+        # Detect objects with positions and tracking
+        objects_with_pos, boxes = detect_objects_frame(frame, return_positions=True, track=True)
 
         # OCR (optional, always runs here)
         detected_text = extract_text_frame(frame).strip()
 
         # Build description
         description_parts = []
-        for item in objects_with_pos:
-            # Support both (label, x_center) and (label, x_center, conf)
+        current_time = time.time()
+        
+        for i, item in enumerate(objects_with_pos):
+            # Support both (label, x_center) and (label, x_center, conf, id)
             if isinstance(item, tuple) and len(item) >= 2:
                 obj = item[0]
                 x_center = int(item[1])
+                obj_id = item[3] if len(item) >= 4 else None
+                
+                # Calculate height from box
+                box = boxes[i]
+                height = box[3] - box[1]
+                
+                dist = estimate_distance(height, frame.shape[0])
+                pos = position_label(x_center, frame.shape[1])
+                
+                motion = ""
+                if obj_id is not None:
+                    motion_state = tracker.update(obj_id, height, current_time)
+                    if motion_state:
+                        motion = f", {motion_state}"
+                
+                description_parts.append(f"{obj} {dist}{motion} {pos}")
             else:
+                # Fallback for legacy format if any
                 obj = str(item)
                 x_center = frame.shape[1] // 2
-            pos = position_label(x_center, frame.shape[1])
-            description_parts.append(f"{obj} {pos}")
+                pos = position_label(x_center, frame.shape[1])
+                description_parts.append(f"{obj} {pos}")
 
         if detected_text:
             description_parts.append(f"Text reads: {detected_text}")

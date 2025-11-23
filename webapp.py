@@ -26,6 +26,8 @@ app = Flask(
 )
 
 
+from vision.utils import position_label, estimate_distance, ObjectTracker
+
 # Shared state
 _detection_enabled = False
 _speech_enabled = True
@@ -44,6 +46,9 @@ _max_infer_fps = 8.0  # throttle inference to improve responsiveness
 _last_infer_time = 0.0
 _recent_speech: List[tuple[str, float]] = []
 _recent_window = 5.0  # seconds to suppress repeats of same phrase
+
+# Global tracker
+_tracker = ObjectTracker()
 
 
 def set_detection_enabled(enabled: bool) -> None:
@@ -66,15 +71,6 @@ def set_speech_enabled(enabled: bool) -> None:
 def is_speech_enabled() -> bool:
     with _state_lock:
         return _speech_enabled
-
-
-def position_label(x_center: int, frame_width: int) -> str:
-    if x_center < frame_width / 3:
-        return "on the left"
-    elif x_center > (2 * frame_width / 3):
-        return "on the right"
-    else:
-        return "in the center"
 
 
 def _speak_pending_if_still_relevant() -> None:
@@ -117,7 +113,8 @@ def generate_frames() -> Generator[bytes, None, None]:
                     # Throttle heavy inference to at most _max_infer_fps
                     run_infer = (now - _last_infer_time) >= (1.0 / max(_max_infer_fps, 0.1))
                     if run_infer:
-                        detected_with_pos, boxes = detect_objects_frame(frame, return_positions=True)
+                        # Enable tracking
+                        detected_with_pos, boxes = detect_objects_frame(frame, return_positions=True, track=True)
                         _last_infer_time = now
                     else:
                         detected_with_pos, boxes = [], []
@@ -132,70 +129,84 @@ def generate_frames() -> Generator[bytes, None, None]:
                 signature_parts = []
                 # Aggregate by side to avoid repetitive phrasing
                 side_to_labels: Dict[str, set] = {"left": set(), "center": set(), "right": set()}
+                
                 for idx, item in enumerate(detected_with_pos):
-                    if isinstance(item, tuple) and (len(item) == 2 or len(item) == 3):
-                        if len(item) == 3:
-                            obj, x_center, conf = item
-                        else:
-                            obj, x_center = item
-                            conf = None
+                    # Parse item
+                    obj_id = None
+                    conf = None
+                    if isinstance(item, tuple) and len(item) >= 2:
+                        obj = item[0]
+                        x_center = int(item[1])
+                        if len(item) >= 3:
+                            conf = item[2]
+                        if len(item) >= 4:
+                            obj_id = item[3]
                     else:
                         obj = str(item)
-                        conf = None
+                        x_center = frame_w // 2
 
                     if idx < len(boxes):
                         xmin, ymin, xmax, ymax = boxes[idx]
-                        cv2.rectangle(frame, (xmin, ymin), (xmax, ymax), (0, 255, 0), 2)
-                        label_text = f"{obj}"
-                        if conf is not None:
-                            label_text += f" {conf*100:.1f}%"
-                        (tw, th), _ = cv2.getTextSize(label_text, cv2.FONT_HERSHEY_SIMPLEX, 0.6, 2)
-                        cv2.rectangle(frame, (xmin, max(0, ymin - th - 6)), (xmin + tw + 6, ymin), (0, 255, 0), -1)
-                        cv2.putText(frame, label_text, (xmin + 3, max(0, ymin - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 0), 2, cv2.LINE_AA)
+                        box_h = max(0, ymax - ymin)
+                        
+                        # Calculate distance and motion
+                        dist = estimate_distance(box_h, frame_h)
+                        motion = ""
+                        if obj_id is not None:
+                            motion_state = _tracker.update(obj_id, box_h, time.time())
+                            if motion_state:
+                                motion = f", {motion_state}"
 
-                        # Prefer model-provided x_center; fall back to box center
-                        if isinstance(item, tuple) and len(item) >= 2:
-                            x_center_for_pos = int(item[1])
-                        else:
-                            x_center_for_pos = (xmin + xmax) // 2
+                        # Draw box
+                        cv2.rectangle(frame, (xmin, ymin), (xmax, ymax), (0, 255, 0), 2)
+                        label_text = f"{obj} {dist}{motion}"
+                        if conf is not None:
+                            label_text += f" {conf*100:.0f}%"
+                        
+                        (tw, th), _ = cv2.getTextSize(label_text, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
+                        cv2.rectangle(frame, (xmin, max(0, ymin - th - 6)), (xmin + tw + 6, ymin), (0, 255, 0), -1)
+                        cv2.putText(frame, label_text, (xmin + 3, max(0, ymin - 6)), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 0), 1, cv2.LINE_AA)
 
                         # Track detections for UI
                         current_detections.append({
                             "label": obj,
                             "confidence": float(conf) if conf is not None else None,
                             "bbox": [int(xmin), int(ymin), int(xmax), int(ymax)],
+                            "distance": dist,
+                            "motion": motion.strip(", ") if motion else None
                         })
+                        
+                        x_center_for_pos = x_center
                     else:
-                        # Prefer model-provided x_center; else fallback to frame center
-                        if isinstance(item, tuple) and len(item) >= 2:
-                            x_center_for_pos = int(item[1])
-                        else:
-                            x_center_for_pos = frame_w // 2
+                        x_center_for_pos = frame_w // 2
+                        dist = "unknown"
+                        motion = ""
 
                     # Append verbal description (aggregate labels per side)
+                    # We will simplify the spoken description to avoid too much verbosity
+                    # Just speak object and position for now, or maybe include distance if critical
+                    # For now, keeping it similar to original but maybe adding distance if very close?
+                    # Let's stick to the original aggregation logic but maybe add "approaching" if critical
+                    
                     pos = position_label(x_center_for_pos, frame.shape[1])
+                    
+                    # Add to side buckets
+                    # If approaching, maybe prioritize?
+                    # For now, just add object name to bucket
+                    full_label = obj
+                    if "near" in dist:
+                        full_label += " (near)"
+                    if "approaching" in motion:
+                        full_label += " (approaching)"
+                        
                     if pos == "on the left":
-                        side_to_labels["left"].add(obj)
+                        side_to_labels["left"].add(full_label)
                     elif pos == "on the right":
-                        side_to_labels["right"].add(obj)
+                        side_to_labels["right"].add(full_label)
                     else:
-                        side_to_labels["center"].add(obj)
-                    # Discrete bucket for distance based on box height
-                    if idx < len(boxes):
-                        xmin, ymin, xmax, ymax = boxes[idx]
-                        box_h = max(0, ymax - ymin)
-                        # very coarse buckets to avoid chatter
-                        if box_h >= frame_h * 0.50:
-                            dist_bucket = "X"
-                        elif box_h >= frame_h * 0.30:
-                            dist_bucket = "C"
-                        elif box_h >= frame_h * 0.15:
-                            dist_bucket = "M"
-                        else:
-                            dist_bucket = "F"
-                    else:
-                        dist_bucket = "?"
-                    signature_parts.append(f"{obj}:{pos}:{dist_bucket}")
+                        side_to_labels["center"].add(full_label)
+
+                    signature_parts.append(f"{obj}:{pos}:{dist}:{motion}")
 
                 # Create concise, de-duplicated description with caps per side
                 def _cap_join(items: set, cap: int) -> str:
@@ -334,6 +345,8 @@ def detections():
                     "label": d.get("label"),
                     "confidence": d.get("confidence"),
                     "bbox": d.get("bbox"),
+                    "distance": d.get("distance"),
+                    "motion": d.get("motion"),
                 } for d in _last_detections
             ]
         })
